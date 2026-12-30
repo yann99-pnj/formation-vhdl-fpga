@@ -1,0 +1,416 @@
+@part Comprendre | Ce qu'il y a dans la puce.
+# fpga | Le FPGA | Une puce qui devient ton circuit
+lead: Un microcontrôleur exécute tes instructions l'une après l'autre. Un FPGA, lui, se recâble. Commander trente moteurs ou un seul lui prend exactement le même temps.
+but: Expliquer ce qu'est une LUT et quand choisir un FPGA.
+prep: Les portes logiques ET, OU, NON.
+## La brique de base : une petite table
+Comment une puce déjà fabriquée peut-elle devenir n'importe quel circuit ? En rangeant des **réponses** au lieu de portes. Une **LUT** (look-up table) à trois entrées est une mémoire de 8 bits. Les entrées forment l'adresse, la case donne la sortie.
+@sim hero
+Change la fonction : le matériel ne bouge pas, seul le contenu des 8 cases change. **Voilà ce que veut dire « programmer » un FPGA.**
+Une LUT à $n$ entrées a $2^n$ cases, et sait faire $2^{2^n}$ fonctions différentes. Dans les puces actuelles, $n$ vaut le plus souvent 4 ou 6.
+## Tout ce que contient la puce
+@table Élément | Rôle | Quantité dans une petite puce
+LUT | Logique | Quelques milliers à dizaines de milliers
+Bascule | Retenir un bit | Une à côté de chaque LUT, ou plus
+Bloc de mémoire | Tableaux, files | Des dizaines
+Multiplieur (DSP) | Calcul rapide | Des dizaines
+Interconnexions | Relier le tout | L'essentiel de la surface
+@end
+Un **CPLD** est plus petit et garde sa configuration sans courant. La plupart des FPGA l'oublient et la relisent dans une mémoire à chaque démarrage.
+## Quand en choisir un ?
+@table Besoin | Bon choix
+Lire un capteur, piloter deux moteurs | Microcontrôleur
+Vingt codeurs rapides, réaction en nanosecondes | FPGA
+Traiter un flux vidéo pixel par pixel | FPGA
+Faire tourner un réseau de neurones et Linux | Processeur ou GPU
+Un million d'exemplaires identiques | Circuit dédié (ASIC)
+@end
+? Combien de cases dans une LUT à 6 entrées ? | $2^6 = 64$ bits.
+? Pourquoi dix fonctions ne ralentissent-elles pas un FPGA ? | Elles occupent dix zones différentes et travaillent en même temps. On perd de la place, pas du temps.
+# entite | Premier circuit | Le boîtier et le contenu
+lead: Un circuit intégré a des broches et un intérieur. En VHDL, ces deux parties ont chacune leur nom : l'entité et l'architecture.
+but: Écrire, simuler et lire un premier circuit.
+prep: Le FPGA.
+@code 01_vote.vhd
+## Lire ce fichier
+- `entity` : le boîtier. Les ports ont un nom, un sens (`in`, `out`) et un type.
+- `architecture` : l'intérieur. La ligne `s <= ...` n'est **pas exécutée une fois** : c'est un fil soudé, vrai en permanence.
+- `banc` : une entité sans port. Elle fabrique les entrées et regarde les sorties. Elle ne va jamais dans la puce.
+> **La phrase à retenir de tout ce cours** : le VHDL **décrit** un circuit. Deux lignes `<=` dans une architecture vivent en même temps. Leur ordre n'a aucune importance.
+## Un bit a neuf valeurs
+`std_logic` ne connaît pas que 0 et 1 :
+@table Valeur | Sens
+`'0'`, `'1'` | Niveaux francs
+`'U'` | Jamais initialisé
+`'X'` | Conflit : deux sorties se battent
+`'Z'` | Déconnecté, haute impédance
+`'-'` | Peu importe
+@end
+En simulation, un `U` ou un `X` est un cadeau : il montre l'erreur avant la carte.
+## Refaire l'essai
+@snippet Installer GHDL et simuler (Ubuntu ou WSL)
+sudo apt install ghdl gtkwave
+bash simuler.sh 01_vote.vhd vote
+ONDES=ondes.ghw bash simuler.sh 01_vote.vhd vote && gtkwave ondes.ghw
+@end
+La ligne « synthèse acceptée » dit plus que « la simulation marche » : le circuit peut réellement devenir des portes.
+? Ajoute une quatrième sortie `desaccord`, à 1 si les trois capteurs ne sont pas unanimes. | `desaccord <= not ((a and b and c) or (not a and not b and not c));`
+? Pourquoi le banc de test finit-il par `wait;` ? | Sans lui, le processus recommencerait depuis le début, sans fin.
+@part Combinatoire | Les sorties ne dépendent que des entrées.
+# choix | Choisir | Tables, aiguillages et verrous cachés
+lead: Une sortie qui dépend seulement des entrées du moment : c'est la logique combinatoire. Il y a trois façons de l'écrire, et une façon de se tromper.
+but: Écrire un décodeur, et éviter le verrou involontaire.
+prep: Premier circuit.
+@code 02_afficheur.vhd
+Les onze dessins viennent du circuit lui-même : le banc allume chaque segment demandé.
+## Trois écritures
+@snippet Trois écritures en VHDL du même aiguillage
+-- 1. hors processus : une table
+with sel select s <= a when "00", b when "01", c when others;
+
+-- 2. hors processus : des priorites
+s <= a when urgence = '1' else b when sel = "01" else c;
+
+-- 3. dans un processus
+process (all)
+begin
+  s <= c;                      -- valeur par defaut, d'abord
+  if sel = "00" then s <= a;
+  elsif sel = "01" then s <= b;
+  end if;
+end process;
+@end
+## Le verrou caché
+Que vaut `s` si aucune branche ne lui donne de valeur ? VHDL répond : **la même qu'avant**. Il faut donc une mémoire, et l'outil ajoute un **verrou** (latch) que tu n'as pas demandé. Le circuit marche en simulation et se comporte mal sur la carte.
+> **Deux habitudes suffisent.** Donne une valeur par défaut en première ligne du processus. Et termine tout `case` par `when others`.
+## La liste de sensibilité
+`process (all)` relance le processus dès qu'une entrée change. Avant VHDL-2008, il fallait lister les entrées à la main. En oublier une donnait une simulation **fausse** et une carte juste, ou l'inverse.
+? Écris un multiplexeur de 8 vers 1 en une ligne. | `s <= e(to_integer(unsigned(sel)));` avec `e` sur 8 bits et `sel` sur 3.
+? `if en = '1' then s <= d; end if;` dans un `process (all)`. Que crée l'outil ? | Un verrou. Dans un `process (clk)` avec `rising_edge`, le même texte donnerait une bascule, et ce serait correct.
+# calcul | Calculer | Compter avec des fils
+lead: En C, les types font 8, 16 ou 32 bits. Ici, tu choisis : 9 bits, si 9 suffisent. Et personne ne te préviendra d'un débordement.
+but: Additionner, multiplier et saturer avec `numeric_std`.
+prep: Choisir.
+Un `std_logic_vector` est un simple faisceau de fils. Pour calculer, il faut dire comment lire ces bits : `unsigned` ou `signed`, de la bibliothèque `ieee.numeric_std`.
+@table Conversion | Écriture
+Faisceau vers nombre | `signed(v)`
+Nombre vers faisceau | `std_logic_vector(n)`
+Nombre vers entier | `to_integer(n)`
+Entier vers 8 bits | `to_signed(e, 8)`
+Agrandir | `resize(n, 9)`
+@end
+> Dans d'anciens cours, tu verras `std_logic_arith` et `std_logic_unsigned`. Ce ne sont pas des bibliothèques normalisées. Ne les utilise pas.
+@code 03_calcul.vhd
+Le banc essaie les **65 536** combinaisons. Une addition sur quatre déborde dans la version simple : 100 + 50 donne −106. Dans une commande de moteur, le robot partirait en arrière à fond. La version saturée s'arrête à 127.
+## Combien de bits ?
+@table Opération | Bits du résultat
+Addition de deux nombres de $n$ bits | $n+1$
+Multiplication $n \times m$ | $n+m$
+Somme de $k$ nombres de $n$ bits | $n + \lceil\log_2 k\rceil$
+@end
+La **virgule** n'existe pas dans les fils : c'est toi qui décides où elle se trouve. Multiplier par 0,3 revient à multiplier par 77, puis à enlever 8 bits : $77/256 = 0{,}3008$.
+## Le prix des opérations
+Additionner est presque gratuit. Multiplier utilise un bloc DSP. **Diviser** par une valeur variable demande un gros circuit lent : on l'évite. Diviser par 2, 4 ou 8 ne coûte rien, il suffit de décaler les fils.
+? Moyenne de 8 mesures de 12 bits : combien de bits pour la somme ? | $12 + 3 = 15$. Puis on enlève les 3 bits de poids faible.
+? `unsigned("1111") > "0001"` et `signed("1111") > "0001"` : résultats ? | Vrai (15 > 1), puis faux (−1 > 1). Les mêmes fils, deux lectures.
+@part Séquentiel | Le circuit se souvient.
+# bascule | La bascule | Un appareil photo à chaque front
+lead: Dans une salle de concert, tout le monde bouge en même temps, au signal du chef. Dans un FPGA, ce signal s'appelle l'horloge.
+but: Écrire un registre et prévoir ses sorties.
+prep: Choisir.
+Une **bascule D** copie son entrée au moment précis où l'horloge monte. Le reste du temps, l'entrée peut faire ce qu'elle veut : la sortie ne bouge pas.
+@sim bascule
+Compare avec le verrou, qui laisse tout passer tant que l'horloge est haute. La bascule ne regarde qu'**un instant**. C'est ce qui rend les gros circuits prévisibles.
+@code 04_registre.vhd
+Suis les cinq étapes. `UUUU` avant le premier front : c'est l'état réel d'une bascule jamais initialisée.
+## Le modèle à recopier toute ta vie
+@snippet Processus synchrone en VHDL
+process (clk)
+begin
+  if rising_edge(clk) then
+    if rst = '1' then
+      -- valeurs de depart
+    elsif en = '1' then
+      -- travail
+    end if;
+  end if;
+end process;
+@end
+Rien avant `if rising_edge`, rien après. Un signal n'est écrit que dans **un seul** processus. Sinon, deux sorties sont reliées au même fil, et la simulation montre des `X`.
+? Remise à zéro synchrone ou asynchrone ? | Synchrone : simple et propre, elle attend un front. Asynchrone : agit sans horloge, mais son **relâchement** doit être synchronisé. Suis l'usage de ta famille de puces.
+? Quatre bascules en file, même horloge. Que vaut la dernière ? | L'entrée d'il y a quatre fronts : c'est un registre à décalage.
+# compteurs | Compter le temps | Une seule horloge pour tout le monde
+lead: L'horloge de ta carte bat 50 millions de fois par seconde. Une LED, elle, doit clignoter une fois. Il faut compter, et surtout ne pas fabriquer une deuxième horloge.
+but: Écrire un compteur générique et une cascade propre.
+prep: La bascule.
+@code 05_compteur.vhd
+51,9 s, puis 9,2 s : le compteur est bien passé par 59,9 puis 0.
+## La faute classique
+Beaucoup de débutants créent un signal lent avec un compteur, puis écrivent `rising_edge(lent)`. Ce signal passe par des fils ordinaires, arrive en retard, et à des moments différents selon l'endroit. Les échanges entre les deux mondes deviennent aléatoires.
+> **Règle** : une seule horloge. Pour aller lentement, on produit une **autorisation** (`en`), haute pendant un seul coup d'horloge. S'il faut vraiment une autre fréquence, on demande un bloc spécialisé : la PLL.
+## Trois formules
+= N = \frac{f_{horloge}}{f_{voulue}} \qquad bits = \lceil\log_2 N\rceil \qquad T = \frac{1}{f}
+Pour 10 Hz à 50 MHz : $N = 5\,000\,000$, donc 23 bits.
+## Le générique
+`generic (N : positive := 10)` est un réglage de fabrication. Le même fichier donne un compteur par 10, par 60 ou par 5 millions. Le banc en profite : il simule avec une horloge fictive de 1 kHz, pour ne pas attendre.
+? Une LED clignote à 1 Hz, allumée la moitié du temps, à 50 MHz. | Une autorisation toutes les 25 000 000 périodes, et `led <= not led;` à chaque fois.
+? `natural range 0 to 9` : pourquoi préciser ? | L'outil n'utilise que 4 bits, au lieu de 31. Et la simulation s'arrête si tu dépasses.
+# etats | Machines à états | Se souvenir de l'étape
+lead: Une serrure à code doit savoir où tu en es. Un ascenseur aussi. Dès qu'un circuit suit une procédure, c'est une machine à états.
+but: Écrire une machine à états sûre, en deux ou trois processus.
+prep: La bascule, choisir.
+@sim serrure
+Le code est B, A, C. Essaie de te tromper au milieu, puis reprends.
+@code 06_serrure.vhd
+Regarde `BABAC` : après `BA`, un second `B` ne ramène pas au début. Il peut être le début d'un nouveau code. **Oublier ces retours partiels** est l'erreur la plus fréquente, et le banc est là pour la trouver.
+## Moore ou Mealy
+@table | Moore | Mealy
+La sortie dépend de | L'état | L'état et les entrées
+Réaction | Un coup d'horloge plus tard | Immédiate
+Risque | Presque aucun | Parasites si l'entrée bouge
+@end
+Commence par Moore. Ajoute un registre sur les sorties qui commandent quelque chose de réel.
+## Un ou trois processus ?
+Les deux existent. Trois blocs séparent bien les idées. Un seul processus synchrone évite tout risque de verrou caché : c'est le choix des projets de ce cours.
+> **Et la sécurité ?** Un parasite peut mettre la machine dans un état qui n'existe pas. Le `when others` de VHDL ne suffit pas toujours, car l'outil peut le supprimer. Pour un système critique, on active l'option « machine à états sûre » de l'outil.
+? Combien de bascules pour 5 états ? | 3 en codage binaire, 5 en codage « one-hot » (une bascule par état), souvent plus rapide dans un FPGA.
+? Ajoute un blocage de 10 s après trois erreurs. | Un compteur d'erreurs, un état `BLOQUEE`, et un compteur de temps qui en fait sortir.
+# signaux | Signal ou variable | Quand la valeur change-t-elle ?
+lead: Deux processus presque identiques, trois bascules d'un côté, une seule de l'autre. Tout vient de deux caractères : `<=` et `:=`.
+but: Prédire le circuit produit par un processus.
+prep: La bascule.
+@code 07_signal_variable.vhd
+## La règle
+- **Signal** (`<=`) : la nouvelle valeur est **programmée**, et n'apparaît qu'à la fin du processus. Toutes les lignes lisent l'ancienne.
+- **Variable** (`:=`) : la valeur change **tout de suite**, pour la ligne suivante.
+Avec les signaux, l'ordre des lignes ne compte pas. Avec les variables, il change le circuit.
+> **Conséquence qui surprend** : après `c <= c + 1;`, la ligne suivante `if c = 10` teste encore l'ancien `c`.
+Deux affectations du même signal dans un processus : seule la **dernière** compte. On s'en sert pour la valeur par défaut.
+## Le pas delta
+Le simulateur avance par étapes de durée nulle, les **deltas**. Chaque affectation prend un delta. Voilà comment il imite des portes qui travaillent ensemble, sur un ordinateur qui fait une chose à la fois.
+## Que choisir ?
+Les signaux par défaut. Une variable pour un calcul intermédiaire, à l'intérieur d'un seul coup d'horloge. C'est ce que fait la file d'attente, plus loin, avec `ok_e`.
+? `a <= b; b <= a;` dans un processus synchrone. Que se passe-t-il ? | Les deux valeurs s'échangent, sans variable temporaire. Chacun lit l'ancienne valeur de l'autre.
+? Dans la version à variables, inverse les deux lignes. | `v2` lit alors l'ancienne `v1` : on retrouve une bascule de plus.
+# banc | Le banc de test | Prouver sans carte
+lead: Sur une carte, tu vois une LED. En simulation, tu vois chaque fil, à chaque nanoseconde. Un bon ingénieur passe plus de temps sur le banc que sur le circuit.
+but: Écrire un banc qui se vérifie tout seul.
+prep: Machines à états.
+## Les quatre pièces
+@flow Horloge::une ligne suffit | Stimuli::les entrées, dans le temps | Circuit::branché avec port map | Vérification::assert, et pas tes yeux
+@snippet Le squelette d'un banc en VHDL
+clk <= not clk after 10 ns when fini = '0' else '0';
+
+process
+begin
+  rst <= '1'; wait until falling_edge(clk); rst <= '0';
+  -- changer les entrees au front DESCENDANT : aucune ambiguite
+  a <= '1'; wait until falling_edge(clk);
+  assert s = '1' report "la sortie devait monter" severity error;
+  fini <= '1'; wait;
+end process;
+@end
+## Que tester ?
+- **Tout**, si c'est possible : 65 536 additions prennent moins d'une seconde.
+- **Les limites** : zéro, le maximum, plein, vide, le débordement.
+- **Le hasard**, avec un contrôle automatique : la leçon sur les mémoires envoie des dizaines de milliers de données.
+- **Le monde réel** : rebonds, parasites, horloges qui ne vont pas à la même vitesse.
+> **Un banc qui ne peut pas échouer ne prouve rien.** Introduis une erreur dans ton circuit, exprès. Si le banc reste vert, c'est lui qu'il faut réparer.
+`wait for 10 ns`, `report` et les fichiers n'existent que dans un banc. Aucune porte ne sait attendre 10 ns : dans un circuit, on compte des coups d'horloge.
+? Pourquoi agir au front descendant ? | Le circuit lit au front montant. Changer en même temps rendrait l'essai ambigu.
+? Ton banc affiche tout bon, et la carte ne marche pas. Trois causes possibles ? | Une entrée non synchronisée, une contrainte de temps absente, une broche mal affectée. Les trois leçons suivantes.
+@part Vers la carte | Là où la simulation ne suffit plus.
+# timing | Le temps | Jusqu'à quelle vitesse ?
+lead: Un signal met du temps à traverser les portes. Si le front suivant arrive avant lui, la bascule photographie une image floue.
+but: Calculer une fréquence maximale et insérer un pipeline.
+prep: La bascule.
+Entre deux bascules, le signal doit sortir, traverser la logique, et arriver un peu en avance :
+= T_{horloge} \ge t_{cq} + t_{logique} + t_{fils} + t_{setup}
+@sim pipeline
+## Le pipeline
+Coupe le chemin en deux avec un rang de bascules : chaque moitié est deux fois plus courte, l'horloge peut presque doubler. Le premier résultat arrive **plus tard**, mais ensuite il en sort **un par coup d'horloge**. C'est une chaîne de montage.
+@table Mot | Sens
+Latence | Temps entre une entrée et sa sortie
+Débit | Résultats par seconde
+Chemin critique | Le plus lent : il fixe la fréquence de tous
+Marge (slack) | Temps restant. **Négative : le circuit est faux**
+@end
+> La simulation du cours ignore ces délais. Seul l'outil du fabricant les connaît, après placement. Donne-lui la fréquence de ton horloge dans un fichier de contraintes, puis **lis le rapport de timing**. Une marge négative ne se voit pas toujours tout de suite : elle se voit en été, quand la puce chauffe.
+## Le maintien (hold)
+L'autre condition : la donnée ne doit pas changer **trop vite** après le front. L'outil s'en occupe, à condition de n'avoir qu'une horloge propre.
+? $t_{cq}$ = 0,5 ns, logique 6 ns, fils 3 ns, setup 0,5 ns. Fréquence maximale ? | $T = 10$ ns, donc 100 MHz.
+? La marge vaut −1,2 ns à 100 MHz. Quelle fréquence marcherait ? | $T = 11{,}2$ ns, soit 89 MHz. Ou un pipeline.
+# exterieur | Le monde extérieur | Métastabilité et rebonds
+lead: Un bouton ne connaît pas ton horloge. Tôt ou tard, il changera exactement pendant la photo. La bascule hésite alors, comme une pièce qui tombe sur la tranche.
+but: Faire entrer proprement un signal asynchrone.
+prep: Le temps.
+Une bascule **métastable** finit toujours par choisir 0 ou 1, mais on ignore quand. Si deux parties du circuit lisent pendant l'hésitation, l'une voit 0, l'autre 1. La machine à états part dans un état impossible.
+**Le remède** : deux bascules à la suite. La première peut hésiter. Elle a tout un coup d'horloge pour se décider avant que la seconde ne la lise.
+@sim mtbf
+= MTBF = \frac{e^{\,t_r/\tau}}{T_0\, f_{horloge}\, f_{données}}
+L'exponentielle fait tout le travail : quelques nanosecondes de plus, et l'on passe de la minute à des milliards d'années.
+@code 08_bouton.vhd
+45 fronts sur le fil, 5 appuis comptés. Sur un bouton réel, le nombre de rebonds change à chaque fois.
+## Un faisceau entier ?
+Deux bascules protègent **un** fil. Sur 8 fils, certains peuvent passer un coup d'horloge avant les autres, et tu lis un nombre qui n'a jamais existé. Il faut une file à deux horloges, un code de Gray, ou un signal « donnée prête » lui-même synchronisé.
+> **Attention à la tension.** Les entrées d'un FPGA sont en 3,3 V, parfois moins. Un signal de 5 V peut le détruire. Mets un adaptateur de niveau.
+? Pourquoi la première bascule ne doit-elle alimenter que la seconde ? | Tout autre lecteur pourrait voir l'hésitation.
+? Un capteur passe de 0 à 1 pendant 5 ns, horloge à 50 MHz. Sera-t-il vu ? | Une fois sur quatre environ : la période est de 20 ns. Il faut l'allonger avant de le synchroniser.
+# memoires | Mémoires | Tableaux et files d'attente
+lead: Des milliers de bascules pour ranger une image, ce serait du gâchis. La puce contient des blocs de mémoire, à condition d'écrire le VHDL qu'ils attendent.
+but: Décrire une mémoire et une file que l'outil sait placer.
+prep: Machines à états.
+Pour obtenir un vrai bloc de mémoire, la **lecture doit être synchrone** : la donnée sort un coup d'horloge après l'adresse. Une lecture immédiate coûte des LUT.
+@code 09_fifo.vhd
+## Pourquoi cet essai est solide
+100 000 coups d'horloge, avec des écritures et des lectures au hasard, par vagues. La file passe par le plein et par le vide. Chaque donnée lue est comparée à celle attendue. Une seule erreur de pointeur ferait échouer le banc.
+**La partie délicate** : lire et écrire en même temps. Le compteur `n` ne doit alors pas bouger. C'est là que se trompent la plupart des premières versions.
+## Une table de valeurs
+Une mémoire en lecture seule est une constante. Elle se remplit au moment de la synthèse, avec un calcul que le circuit ne fera jamais :
+@snippet Table de sinus en VHDL, calculée par l'outil
+type table_t is array (0 to 255) of signed(7 downto 0);
+function remplir return table_t is
+  variable t : table_t;
+begin
+  for i in t'range loop
+    t(i) := to_signed(integer(round(127.0 * sin(MATH_2_PI * real(i) / 256.0))), 8);
+  end loop;
+  return t;
+end function;
+constant SINUS : table_t := remplir;
+@end
+? La file a 16 places. Combien de bits pour `n` ? | 5 : `n` va de 0 à 16, soit 17 valeurs.
+? Pourquoi `if n > 0` avant de lire ? | Sinon le pointeur avance sur une case vide, et tout l'ordre est perdu.
+# carte | La carte | Du fichier à la puce
+lead: Simulation parfaite. Reste à dire à l'outil quelle broche est le bouton, quelle broche est la LED, et à quelle vitesse bat l'horloge.
+but: Connaître les étapes et lire les bons rapports.
+prep: Le temps, le monde extérieur.
+@flow Synthèse::VHDL vers LUT et bascules | Placement::chacune reçoit une adresse | Routage::relier par les fils | Analyse de temps::la marge est-elle positive ? | Bitstream::le fichier qui configure la puce
+@snippet Contraintes, exemple pour une carte Basys 3 (Vivado)
+set_property PACKAGE_PIN W5 [get_ports clk]
+set_property IOSTANDARD LVCMOS33 [get_ports clk]
+create_clock -period 10.000 [get_ports clk]
+@end
+Les noms de broches viennent **de la notice de ta carte**. Ne les recopie jamais d'un autre modèle.
+@table Famille | Outil | Remarque
+AMD (Xilinx) | Vivado | Édition gratuite pour les petites puces
+Intel (Altera) | Quartus Prime Lite | Gratuit
+Lattice iCE40, ECP5 | Yosys et nextpnr | Entièrement libres
+Gowin | Gowin EDA, ou outils libres | Cartes très bon marché
+@end
+## Quatre lignes à lire à chaque fois
+- **Latch inferred** : un verrou caché. À corriger.
+- **Timing** : marge minimale, positive.
+- **Utilisation** : si ton compteur prend 4 000 LUT, quelque chose ne va pas.
+- **Avertissements** de signal jamais utilisé : souvent un fil mal branché.
+> Les circuits de ce cours ont été simulés et leur synthèse vérifiée par GHDL. Ils n'ont pas été essayés sur une carte réelle. Les broches, l'horloge et le timing restent à faire sur la tienne.
+? Le bitstream est chargé et la LED est inversée. | Beaucoup de cartes allument la LED à 0. Regarde le schéma.
+? Tout disparaît quand tu coupes le courant. Normal ? | Oui : la configuration est en mémoire vive. Il faut l'écrire dans la mémoire flash de la carte.
+@part Projets | Trois circuits pour un robot.
+# projet1 | Six servos | Projet 1 : un bras à six axes
+lead: Six servomoteurs, six impulsions exactes, en même temps, sans une microseconde de gigue. Sur un microcontrôleur, c'est un casse-tête. Ici, ce sont six comparateurs.
+but: Écrire un circuit générique et parallèle, avec rampe.
+prep: Compter le temps, le banc de test.
+## Le cahier des charges
+- Une trame de 20 ms, une impulsion de 1,0 à 2,0 ms selon la position (0 à 1000).
+- Toutes les sorties partent ensemble.
+- Une rampe : chaque axe avance de 10 pas par trame au plus, pour ménager la mécanique.
+@code projet1_servos.vhd
+## Comprendre la boucle
+`for i in pwm'range loop` ne tourne pas dans le temps. L'outil **déroule** la boucle et fabrique six comparateurs côte à côte. Passer à vingt axes, c'est changer `NB`, et le rythme ne change pas.
+## Ce que montre l'essai
+Trame 1 : tout le monde au centre, 1500 µs. Trame 11 : la rampe a fait 10 pas de 10 µs. À la fin, les six largeurs sont exactes, et le banc le vérifie par `assert`.
+? Combien de temps pour aller du centre à un bout ? | 500 pas, 10 par trame : 50 trames, soit une seconde.
+? À toi : la vitesse maximale devient une entrée différente pour chaque axe. | Remplace `PAS` par un port `vitesse : in positions(0 to NB - 1)`, et utilise `vitesse(i)` dans la rampe.
+# projet2 | Port série | Projet 2 : parler à l'ordinateur
+lead: Deux machines, deux horloges qui ne battent pas tout à fait au même rythme, un seul fil. Comment se comprennent-elles ?
+but: Écrire un émetteur et un récepteur, et mesurer leur tolérance.
+prep: Machines à états, le monde extérieur.
+Le fil est à 1 au repos. Un bit à 0 annonce l'octet. Suivent 8 bits, le plus faible d'abord, puis un bit de stop à 1.
+**L'idée du récepteur** : à la descente, attendre un demi-bit, puis lire tous les un bit. On lit ainsi au **milieu** de chacun, loin des bords.
+@sim uart
+@code projet2_uart.vhd
+## Ce que montre l'essai
+256 octets pour chaque écart d'horloge. Jusqu'à 4 %, tout passe. À 7 %, tout s'effondre. Le calcul le prévoit : au bit de stop, l'erreur s'est accumulée sur 9,5 bits.
+= 9{,}5 \times \varepsilon \lt 0{,}5 \;\Rightarrow\; \varepsilon \lt 5{,}3\,\%
+En pratique, on reste sous 2 %, car les fronts réels ne sont pas nets.
+> À +7 %, regarde bien : 192 octets **faux**, et **aucune** erreur de trame signalée. Le bit de stop ne prouve pas que l'octet est juste. Pour une commande importante, ajoute un CRC.
+? À 50 MHz et 115 200 bauds, quel diviseur, quelle erreur ? | $50\,000\,000/115\,200 = 434{,}03$, donc 434 : erreur de 0,006 %.
+? À toi : relie le récepteur à la file de la leçon Mémoires. | `pret` devient `ecrire`, `octet` devient `entree`.
+# projet3 | Codeur | Projet 3 : lire un codeur rapide
+lead: Un codeur de 1000 traits à 6000 tours par minute produit 400 000 pas par seconde. Un microcontrôleur passerait sa vie en interruptions. Un FPGA ne s'en aperçoit même pas.
+but: Compter sans rien perdre, filtrer les parasites, mesurer une vitesse.
+prep: Le monde extérieur, machines à états.
+Deux signaux, A et B, décalés d'un quart de tour. Un seul change à la fois. Celui qui change en premier donne le **sens**.
+@code projet3_codeur.vhd
+## Trois étages
+- **Synchroniser et filtrer** : il faut trois lectures identiques pour croire un niveau.
+- **Décoder** : on colle l'ancien et le nouvel état. Seize cas, huit mouvements, quatre fautes.
+- **Mesurer** : compter les pas pendant une fenêtre fixe donne la vitesse.
+## Ce que montre l'essai
+Le fil A reçoit un parasite de 30 ns toutes les 1,4 µs. 4000 pas en avant, 1500 en arrière : position 2500, exactement. Le filtre fait son travail.
+Dernier essai, volontairement excessif : 2000 pas à 25 millions par seconde. On attend 4500, on lit 4388. **112 pas perdus, et aucune faute signalée** : le filtre a effacé des impulsions entières, et le décodeur n'a vu que des allers-retours cohérents.
+> La détection de faute aide, mais elle ne voit pas tout. La vraie protection est le calcul de la vitesse maximale, plus une remise à zéro sur le **top zéro** du codeur à chaque tour.
+? Quelle durée minimale entre deux changements d'un même fil, avec ce filtre à 50 MHz ? | Trois lectures, donc 60 ns, plus la marge et les parasites. Chaque fil change un pas sur deux : prévois au moins 50 ns par pas.
+? La vitesse vaut 3, puis 4, puis 3 pas par fenêtre à vitesse constante. Que faire ? | Fenêtre plus longue, ou mesurer le **temps** entre deux pas, meilleur à basse vitesse.
+@part Réviser | Pour l'examen et pour plus tard.
+# examen | Examen corrigé | Un sujet d'examen, corrigé
+lead: Une commande de moteur pas à pas. Cherche avant d'ouvrir.
+but: Enchaîner les méthodes du cours.
+prep: Toutes les leçons.
+## Le sujet
+Horloge à 100 MHz. Entrées : `marche`, `sens` (boutons), sortie `phases` sur 4 bits, suite 0001, 0010, 0100, 1000. Vitesse : 500 pas par seconde.
+? 1. Écris l'entité. | `entity pas_a_pas is port (clk, rst, marche, sens : in std_logic; phases : out std_logic_vector(3 downto 0)); end entity;`
+? 2. Quel diviseur pour l'autorisation ? Combien de bits ? | $100\,000\,000/500 = 200\,000$, donc 18 bits ($2^{17} = 131\,072$ ne suffit pas).
+? 3. Combien d'états ? Moore ou Mealy ? | Quatre, un par phase. Moore : `phases` est l'état lui-même.
+? 4. Écris le changement de phase. | Dans le processus synchrone, si `tic` et `marche` : `phases <= phases(2 downto 0) & phases(3)` dans un sens, `phases(0) & phases(3 downto 1)` dans l'autre.
+? 5. Que se passe-t-il si `phases` vaut 0000 ? | Il y reste pour toujours : décaler des zéros. La remise à zéro doit charger 0001, et l'on peut surveiller cet état.
+? 6. Les boutons sont reliés directement au processus. Deux défauts ? | Métastabilité : deux bascules. Rebonds : filtre de 20 ms environ.
+? 7. Un collègue écrit `rising_edge(tic)`. Ta remarque ? | `tic` n'est pas une horloge. Garder `clk` et tester `tic = '1'`.
+? 8. Le chemin critique dure 11,3 ns. Verdict ? | À 100 MHz, la période est de 10 ns : marge de −1,3 ns. Pipeline, ou horloge plus lente.
+? 9. `when marche = '1' => ...` sans branche par défaut, hors horloge. Conséquence ? | Un verrou involontaire.
+? 10. Que doit vérifier ton banc ? | L'ordre des phases dans les deux sens, l'arrêt, un changement de sens en route, une seule phase active à la fois, et 2 ms entre deux pas.
+# memo | Formulaire | Formulaire et glossaire
+lead: L'essentiel, sur une page.
+but: Retrouver une écriture ou une formule en dix secondes.
+prep: Rien.
+## Formules
+@table Sujet | Formule
+Diviseur | $N = f_{horloge}/f_{voulue}$
+Bits pour compter jusqu'à $N$ | $\lceil\log_2 N\rceil$
+Addition | $n+1$ bits
+Multiplication | $n+m$ bits
+Fréquence maximale | $1/(t_{cq}+t_{logique}+t_{fils}+t_{setup})$
+Tolérance série | $0{,}5/9{,}5 = 5{,}3\,\%$
+@end
+## Écritures
+@table Je veux | VHDL
+Un multiplexeur | `with sel select s <= ...`
+Des priorités | `s <= a when c1 else b when c2 else d;`
+Un registre | `if rising_edge(clk) then q <= d; end if;`
+Coller des fils | `a & b`
+Une tranche | `v(7 downto 4)`
+Tout à zéro | `(others => '0')`
+Une impulsion sur un front | `imp <= x and not x_avant;`
+Recopier un bloc | `for i in 0 to 5 generate ... end generate;`
+@end
+## Diagnostic
+@table Symptôme | Cherche
+Des `U` partout | Pas de remise à zéro, ou horloge absente
+Des `X` | Deux processus écrivent le même signal
+Un coup d'horloge de retard | Normal pour un signal ; à compter
+Marche en simulation, pas sur la carte | Entrée non synchronisée, timing, broche
+Avertissement « latch » | Valeur par défaut oubliée
+@end
+## Glossaire
+@table Mot | Sens | En anglais
+Bascule | Mémoire d'un bit, sur front | flip-flop
+Verrou | Mémoire d'un bit, sur niveau | latch
+Banc de test | Circuit d'essai | testbench
+Synthèse | Transformer le texte en portes | synthesis
+Placement et routage | Installer dans la puce | place and route
+Marge | Temps restant | slack
+Pipeline | Découper avec des registres | pipeline
+Métastabilité | Hésitation d'une bascule | metastability
+Bitstream | Fichier de configuration | bitstream
+@end
